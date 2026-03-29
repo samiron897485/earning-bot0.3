@@ -182,10 +182,8 @@ const T = {
   },
 };
 
-function t(userId: string) {
-  if (isAdmin(userId)) return T.en;
-  const lang = getUser(userId).language || "en";
-  return T[lang];
+function t(_userId: string) {
+  return T.en;
 }
 
 function isAdmin(userId: string): boolean {
@@ -218,11 +216,10 @@ function mainMenuKeyboard(userId: string) {
         { text: txt.balance_btn, callback_data: "menu_balance" },
       ],
       [
-        { text: txt.settings_btn, callback_data: "menu_settings" },
         { text: txt.help_btn, callback_data: "menu_help" },
+        { text: txt.referral_btn, callback_data: "menu_referral" },
       ],
       [
-        { text: txt.referral_btn, callback_data: "menu_referral" },
         { text: txt.my_id_btn, callback_data: "menu_myid" },
       ],
     ],
@@ -379,11 +376,11 @@ async function showBalanceMenu(chatId: number, userId: string) {
 
   const text =
     `${txt.balance_title}\n\n` +
-    `💰 কয়েন: ${user.coins}\n` +
+    `💰 Coins: ${user.coins}\n` +
     `${txt.completed}: ${user.completedTasks.length}\n` +
     `${txt.skipped}: ${user.skippedTasks.length}\n\n` +
-    `💱 রেট: ${cfg.minWithdraw} কয়েন = ₹${inrAmount} INR\n` +
-    `📌 সর্বনিম্ন উইথড্র: ${cfg.minWithdraw} কয়েন`;
+    `💱 Rate: ${cfg.minWithdraw} coins = ₹${inrAmount} INR\n` +
+    `📌 Min Withdraw: ${cfg.minWithdraw} coins`;
 
   const msgId = await sendOrEdit(chatId, userId, text, {
     parse_mode: "Markdown",
@@ -463,7 +460,7 @@ async function showWithdrawHistory(chatId: number, userId: string) {
       .reverse()
       .map((w) => {
         const statusEmoji = w.status === "approved" ? "✅" : w.status === "rejected" ? "❌" : "⏳";
-        return `${statusEmoji} ${w.amount} কয়েন | ${w.accountName}`;
+        return `${statusEmoji} ${w.amount} coins | ${w.accountName}`;
       })
       .join("\n");
     text = `${txt.history_title}\n\n${lines}`;
@@ -918,8 +915,7 @@ export function initBot(token: string, baseUrl: string): void {
       const targetUser = getUser(wr.userId);
       updateUser(wr.userId, { coins: Math.max(0, targetUser.coins - wr.amount) });
       await bot!.sendMessage(chatId, `✅ Withdrawal \`${wdId}\` approved.`, { parse_mode: "Markdown" });
-      const targetTxt = T[getUser(wr.userId).language || "en"];
-      bot!.sendMessage(wr.userId, targetTxt.withdraw_approved(wr.amount)).catch(() => {});
+      bot!.sendMessage(wr.userId, T.en.withdraw_approved(wr.amount)).catch(() => {});
       return;
     }
 
@@ -930,8 +926,7 @@ export function initBot(token: string, baseUrl: string): void {
       if (!wr) return;
       updateWithdrawal(wdId, "rejected");
       await bot!.sendMessage(chatId, `❌ Withdrawal \`${wdId}\` rejected.`, { parse_mode: "Markdown" });
-      const targetTxt = T[getUser(wr.userId).language || "en"];
-      bot!.sendMessage(wr.userId, targetTxt.withdraw_rejected).catch(() => {});
+      bot!.sendMessage(wr.userId, T.en.withdraw_rejected).catch(() => {});
       return;
     }
 
@@ -1105,9 +1100,12 @@ export function initBot(token: string, baseUrl: string): void {
     // ── User Control (Ban / Unban) ──
     if (data === "admin_usercontrol") {
       if (!isAdmin(userId)) return;
+      const allU = getAllUsers();
+      const totalUsers = Object.keys(allU).length;
+      const bannedUsers = Object.values(allU).filter((u) => u.isBanned).length;
       await bot!.sendMessage(
         chatId,
-        `🚫 *User Control*\n\nSelect an action:`,
+        `🚫 *User Control*\n\n👥 Total Users: ${totalUsers}\n🔴 Banned: ${bannedUsers}\n🟢 Active: ${totalUsers - bannedUsers}\n\nSelect an action:`,
         {
           parse_mode: "Markdown",
           reply_markup: {
@@ -1427,10 +1425,9 @@ export function initBot(token: string, baseUrl: string): void {
             }
           );
 
-          const userTxt = T[getUser(targetUserId).language || "en"];
           const notifyMsg = action === "add"
-            ? userTxt.coins_added(amount, reason)
-            : userTxt.coins_deducted(amount, reason);
+            ? T.en.coins_added(amount, reason)
+            : T.en.coins_deducted(amount, reason);
           bot!.sendMessage(targetUserId, notifyMsg).catch(() => {});
           return;
         }
@@ -1677,15 +1674,15 @@ export function initBot(token: string, baseUrl: string): void {
     const userAfter = getUser(userId);
 
     const adminCaption =
-      `💸 *নতুন উইথড্র অনুরোধ*\n\n` +
+      `💸 *New Withdrawal Request*\n\n` +
       `🆔 ID: \`${wr.id}\`\n` +
-      `👤 নাম: ${userName}\n` +
+      `👤 Name: ${userName}\n` +
       `🔢 User ID: \`${userId}\`\n` +
-      `🪙 কয়েন: ${amount}\n` +
-      `💵 পরিমাণ: ₹${inrAmount} INR\n` +
-      `💰 বর্তমান ব্যালেন্স: ${userAfter.coins} কয়েন\n` +
+      `🪙 Coins: ${amount}\n` +
+      `💵 Amount: ₹${inrAmount} INR\n` +
+      `💰 Current Balance: ${userAfter.coins} coins\n` +
       `📱 WhatsApp: ${phone}\n` +
-      `🏷️ অ্যাকাউন্ট: ${accountName}`;
+      `🏷️ Account: ${accountName}`;
 
     for (const adminId of ADMIN_IDS) {
       bot!.sendPhoto(adminId, qrFileId, {
