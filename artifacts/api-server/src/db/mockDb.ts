@@ -307,4 +307,18 @@ export function clearPendingBanInput(adminId: string): void {
   delete pendingBanInput[adminId];
 }
 
+const pendingAddAdminInput: Record<string, boolean> = {};
+
+export function setPendingAddAdminInput(adminId: string): void {
+  pendingAddAdminInput[adminId] = true;
+}
+
+export function isPendingAddAdminInput(adminId: string): boolean {
+  return !!pendingAddAdminInput[adminId];
+}
+
+export function clearPendingAddAdminInput(adminId: string): void {
+  delete pendingAddAdminInput[adminId];
+}
+
 export { tasks, users, withdrawals };

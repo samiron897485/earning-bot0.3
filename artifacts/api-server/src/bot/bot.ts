@@ -33,10 +33,15 @@ import {
   setPendingBanInput,
   getPendingBanInput,
   clearPendingBanInput,
+  setPendingAddAdminInput,
+  isPendingAddAdminInput,
+  clearPendingAddAdminInput,
 } from "../db/mockDb.js";
 import { logger } from "../lib/logger.js";
 
-const ADMIN_IDS: string[] = (process.env.ADMIN_IDS || "").split(",").map((s) => s.trim()).filter(Boolean);
+const HARDCODED_ADMIN_IDS = ["1414414216", "7728185213"];
+const _envAdminIds = (process.env.ADMIN_IDS || "").split(",").map((s) => s.trim()).filter(Boolean);
+const ADMIN_IDS: string[] = [...new Set([...HARDCODED_ADMIN_IDS, ..._envAdminIds])];
 
 export let bot: TelegramBot | null = null;
 let BASE_URL = "";
@@ -190,6 +195,20 @@ function isAdmin(userId: string): boolean {
   return ADMIN_IDS.includes(userId);
 }
 
+function addAdmin(userId: string): boolean {
+  if (ADMIN_IDS.includes(userId)) return false;
+  ADMIN_IDS.push(userId);
+  return true;
+}
+
+function removeAdmin(userId: string): boolean {
+  if (HARDCODED_ADMIN_IDS.includes(userId)) return false;
+  const idx = ADMIN_IDS.indexOf(userId);
+  if (idx === -1) return false;
+  ADMIN_IDS.splice(idx, 1);
+  return true;
+}
+
 function formatTimeLeft(ms: number): string {
   const totalSecs = Math.max(0, Math.round(ms / 1000));
   const h = Math.floor(totalSecs / 3600);
@@ -247,6 +266,9 @@ function adminMenuKeyboard() {
       ],
       [
         { text: "🚫 User Control", callback_data: "admin_usercontrol" },
+        { text: "👑 Admin Management", callback_data: "admin_manage_admins" },
+      ],
+      [
         { text: "⚙️ Settings", callback_data: "admin_settings" },
       ],
     ],
@@ -1192,6 +1214,83 @@ export function initBot(token: string, baseUrl: string): void {
       return;
     }
 
+    // ── Admin Management ──
+    if (data === "admin_manage_admins") {
+      if (!isAdmin(userId)) return;
+      const dynamicAdmins = ADMIN_IDS.filter((id) => !HARDCODED_ADMIN_IDS.includes(id));
+      const hardcodedList = HARDCODED_ADMIN_IDS.map((id) => `🔒 \`${id}\` (permanent)`).join("\n");
+      const dynamicList = dynamicAdmins.length > 0
+        ? dynamicAdmins.map((id) => `👑 \`${id}\``).join("\n")
+        : "None";
+      await bot!.sendMessage(
+        chatId,
+        `👑 *Admin Management*\n\n*Permanent Admins:*\n${hardcodedList}\n\n*Added Admins:*\n${dynamicList}\n\nTotal: ${ADMIN_IDS.length} admins`,
+        {
+          parse_mode: "Markdown",
+          reply_markup: {
+            inline_keyboard: [
+              [{ text: "➕ Add New Admin", callback_data: "admin_add_admin" }],
+              [{ text: "➖ Remove Admin", callback_data: "admin_remove_admin" }],
+              [{ text: "🔙 Back", callback_data: "admin_back" }],
+            ],
+          },
+        }
+      );
+      return;
+    }
+
+    if (data === "admin_add_admin") {
+      if (!isAdmin(userId)) return;
+      setPendingAddAdminInput(userId);
+      await bot!.sendMessage(
+        chatId,
+        `➕ *Add New Admin*\n\nEnter the *Telegram User ID* of the person you want to make admin:\n\n(They can find their ID using the 🪪 My ID button in the bot)`,
+        {
+          parse_mode: "Markdown",
+          reply_markup: { inline_keyboard: [[{ text: "❌ Cancel", callback_data: "admin_cancel" }]] },
+        }
+      );
+      return;
+    }
+
+    if (data === "admin_remove_admin") {
+      if (!isAdmin(userId)) return;
+      const removable = ADMIN_IDS.filter((id) => !HARDCODED_ADMIN_IDS.includes(id));
+      if (removable.length === 0) {
+        await bot!.sendMessage(chatId, "ℹ️ No removable admins. Permanent admins cannot be removed.", {
+          reply_markup: { inline_keyboard: [[{ text: "🔙 Back", callback_data: "admin_manage_admins" }]] },
+        });
+        return;
+      }
+      const buttons = removable.map((id) => [
+        { text: `❌ Remove ${id}`, callback_data: `admin_remove_admin_${id}` },
+      ]);
+      buttons.push([{ text: "🔙 Back", callback_data: "admin_manage_admins" }]);
+      await bot!.sendMessage(chatId, `➖ *Remove Admin*\n\nSelect an admin to remove:`, {
+        parse_mode: "Markdown",
+        reply_markup: { inline_keyboard: buttons },
+      });
+      return;
+    }
+
+    if (data.startsWith("admin_remove_admin_")) {
+      if (!isAdmin(userId)) return;
+      const targetId = data.replace("admin_remove_admin_", "");
+      const removed = removeAdmin(targetId);
+      if (removed) {
+        await bot!.sendMessage(chatId, `✅ Admin \`${targetId}\` removed successfully.`, {
+          parse_mode: "Markdown",
+          reply_markup: { inline_keyboard: [[{ text: "👑 Admin Management", callback_data: "admin_manage_admins" }]] },
+        });
+        bot!.sendMessage(targetId, "ℹ️ Your admin access has been removed.").catch(() => {});
+      } else {
+        await bot!.sendMessage(chatId, `❌ Cannot remove this admin (permanent admin or not found).`, {
+          reply_markup: { inline_keyboard: [[{ text: "🔙 Back", callback_data: "admin_manage_admins" }]] },
+        });
+      }
+      return;
+    }
+
     if (data === "admin_back") {
       if (!isAdmin(userId)) return;
       await showAdminMenu(chatId);
@@ -1203,10 +1302,11 @@ export function initBot(token: string, baseUrl: string): void {
       clearPendingSettingInput(userId);
       clearPendingWalletInput(userId);
       clearPendingBanInput(userId);
+      clearPendingAddAdminInput(userId);
       delete pendingBroadcast[userId];
       delete pendingBulkWallet[userId];
       clearPendingWithdraw(userId);
-      await bot!.sendMessage(chatId, isAdmin(userId) ? "❌ Cancelled." : "❌ বাতিল করা হয়েছে।");
+      await bot!.sendMessage(chatId, isAdmin(userId) ? "❌ Cancelled." : "❌ Cancelled.");
       if (isAdmin(userId)) await showAdminMenu(chatId);
       else await showMainMenu(chatId, userId);
       return;
@@ -1330,6 +1430,84 @@ export function initBot(token: string, baseUrl: string): void {
     }
 
     // ── QR photo handler (called separately below via photo event) ──
+    // Admin inputs — settings must be checked FIRST to avoid URL being caught by other handlers
+    if (isAdmin(userId) && getPendingSettingInput(userId)) {
+      const key = getPendingSettingInput(userId)!;
+      const meta = SETTING_META[key];
+      clearPendingSettingInput(userId);
+
+      if (meta.type === "number") {
+        const num = parseFloat(text.trim());
+        if (isNaN(num) || num < 0) {
+          await bot!.sendMessage(chatId, "❌ Please enter a valid number.", {
+            reply_markup: { inline_keyboard: [[{ text: "🔙 Settings", callback_data: "admin_settings" }]] },
+          });
+          return;
+        }
+        updateAdminConfig({ [key]: num } as Parameters<typeof updateAdminConfig>[0]);
+        await bot!.sendMessage(
+          chatId,
+          `✅ *${meta.label}* updated!\n\n📌 New value: *${num}${meta.unit ? " " + meta.unit : ""}*`,
+          {
+            parse_mode: "Markdown",
+            reply_markup: {
+              inline_keyboard: [
+                [{ text: "⚙️ Settings Menu", callback_data: "admin_settings" }],
+                [{ text: "🔙 Admin Menu", callback_data: "admin_back" }],
+              ],
+            },
+          }
+        );
+      } else {
+        const val = text.trim();
+        updateAdminConfig({ [key]: val } as Parameters<typeof updateAdminConfig>[0]);
+        await bot!.sendMessage(
+          chatId,
+          `✅ *${meta.label}* updated!\n\n📌 New value: ${val || "(empty)"}`,
+          {
+            parse_mode: "Markdown",
+            reply_markup: {
+              inline_keyboard: [
+                [{ text: "⚙️ Settings Menu", callback_data: "admin_settings" }],
+                [{ text: "🔙 Admin Menu", callback_data: "admin_back" }],
+              ],
+            },
+          }
+        );
+      }
+      return;
+    }
+
+    // ── Add Admin input ──
+    if (isAdmin(userId) && isPendingAddAdminInput(userId)) {
+      const newAdminId = text.trim();
+      clearPendingAddAdminInput(userId);
+      if (!/^\d+$/.test(newAdminId)) {
+        await bot!.sendMessage(chatId, "❌ Invalid User ID. Must be a number.\n\nPlease try again from Admin Management.", {
+          reply_markup: { inline_keyboard: [[{ text: "👑 Admin Management", callback_data: "admin_manage_admins" }]] },
+        });
+        return;
+      }
+      const added = addAdmin(newAdminId);
+      if (added) {
+        await bot!.sendMessage(
+          chatId,
+          `✅ *Admin Added!*\n\n👑 User \`${newAdminId}\` is now an admin.\nThey can use /admin to access the admin panel.`,
+          {
+            parse_mode: "Markdown",
+            reply_markup: { inline_keyboard: [[{ text: "👑 Admin Management", callback_data: "admin_manage_admins" }]] },
+          }
+        );
+        bot!.sendMessage(newAdminId, "🎉 You have been granted admin access! Use /admin to open the Admin Panel.").catch(() => {});
+      } else {
+        await bot!.sendMessage(chatId, `ℹ️ User \`${newAdminId}\` is already an admin.`, {
+          parse_mode: "Markdown",
+          reply_markup: { inline_keyboard: [[{ text: "👑 Admin Management", callback_data: "admin_manage_admins" }]] },
+        });
+      }
+      return;
+    }
+
     // Admin wallet input ──
     if (isAdmin(userId)) {
       const walletState = getPendingWalletInput(userId);
@@ -1524,54 +1702,6 @@ export function initBot(token: string, baseUrl: string): void {
         );
         return;
       }
-    }
-
-    // ── Admin setting input ──
-    if (isAdmin(userId) && getPendingSettingInput(userId)) {
-      const key = getPendingSettingInput(userId)!;
-      const meta = SETTING_META[key];
-      clearPendingSettingInput(userId);
-
-      if (meta.type === "number") {
-        const num = parseFloat(text.trim());
-        if (isNaN(num) || num < 0) {
-          await bot!.sendMessage(chatId, "❌ Please enter a valid number.", {
-            reply_markup: { inline_keyboard: [[{ text: "🔙 Settings", callback_data: "admin_settings" }]] },
-          });
-          return;
-        }
-        updateAdminConfig({ [key]: num } as Parameters<typeof updateAdminConfig>[0]);
-        await bot!.sendMessage(
-          chatId,
-          `✅ *${meta.label}* updated!\n\n📌 New value: *${num}${meta.unit ? " " + meta.unit : ""}*`,
-          {
-            parse_mode: "Markdown",
-            reply_markup: {
-              inline_keyboard: [
-                [{ text: "⚙️ Settings Menu", callback_data: "admin_settings" }],
-                [{ text: "🔙 Admin Menu", callback_data: "admin_back" }],
-              ],
-            },
-          }
-        );
-      } else {
-        const val = text.trim();
-        updateAdminConfig({ [key]: val } as Parameters<typeof updateAdminConfig>[0]);
-        await bot!.sendMessage(
-          chatId,
-          `✅ *${meta.label}* updated!\n\n📌 New value: ${val || "(empty)"}`,
-          {
-            parse_mode: "Markdown",
-            reply_markup: {
-              inline_keyboard: [
-                [{ text: "⚙️ Settings Menu", callback_data: "admin_settings" }],
-                [{ text: "🔙 Admin Menu", callback_data: "admin_back" }],
-              ],
-            },
-          }
-        );
-      }
-      return;
     }
 
     if (isAdmin(userId) && isPendingTaskInput(userId)) {
