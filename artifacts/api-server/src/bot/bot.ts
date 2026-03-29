@@ -27,6 +27,12 @@ import {
   setPendingWalletInput,
   getPendingWalletInput,
   clearPendingWalletInput,
+  banUser,
+  unbanUser,
+  isUserBanned,
+  setPendingBanInput,
+  getPendingBanInput,
+  clearPendingBanInput,
 } from "../db/mockDb.js";
 import { logger } from "../lib/logger.js";
 
@@ -243,6 +249,7 @@ function adminMenuKeyboard() {
         { text: "📦 Bulk Wallet Control", callback_data: "admin_bulkwallet" },
       ],
       [
+        { text: "🚫 User Control", callback_data: "admin_usercontrol" },
         { text: "⚙️ Settings", callback_data: "admin_settings" },
       ],
     ],
@@ -543,6 +550,11 @@ export function initBot(token: string, baseUrl: string): void {
     const chatId = msg.chat.id;
     const param = (match?.[1] || "").trim();
 
+    if (isUserBanned(userId)) {
+      await bot!.sendMessage(chatId, "🚫 Your account has been banned. Contact support.");
+      return;
+    }
+
     getUser(userId);
     updateUser(userId, { accountName: getUser(userId).accountName || name });
 
@@ -602,6 +614,11 @@ export function initBot(token: string, baseUrl: string): void {
 
     const userId = String(query.from.id);
     await bot!.answerCallbackQuery(query.id);
+
+    if (isUserBanned(userId) && !isAdmin(userId)) {
+      await bot!.sendMessage(chatId, "🚫 Your account has been banned. Contact support.");
+      return;
+    }
 
     if (msgId) updateUser(userId, { lastMessageId: msgId });
 
@@ -1040,21 +1057,21 @@ export function initBot(token: string, baseUrl: string): void {
       if (!state || !state.amount || !state.reason) return;
 
       const allUsersMap = getAllUsers();
-      const allUsers = Object.values(allUsersMap);
+      const allUserEntries = Object.entries(allUsersMap);
       let successCount = 0;
-      for (const u of allUsers) {
+      for (const [uid, u] of allUserEntries) {
         const current = u.coins;
         const newCoins = state.action === "add"
           ? current + state.amount
           : Math.max(0, current - state.amount);
-        updateUser(u.id, { coins: newCoins });
+        updateUser(uid, { coins: newCoins });
 
         if (bot) {
-          const userTxt = t(u.id);
+          const userTxt = t(uid);
           const notifText = state.action === "add"
             ? userTxt.coins_added(state.amount, state.reason)
             : userTxt.coins_deducted(state.amount, state.reason);
-          bot.sendMessage(parseInt(u.id), notifText).catch(() => {});
+          bot.sendMessage(parseInt(uid), notifText).catch(() => {});
         }
         successCount++;
       }
@@ -1085,6 +1102,98 @@ export function initBot(token: string, baseUrl: string): void {
       return;
     }
 
+    // ── User Control (Ban / Unban) ──
+    if (data === "admin_usercontrol") {
+      if (!isAdmin(userId)) return;
+      await bot!.sendMessage(
+        chatId,
+        `🚫 *User Control*\n\nSelect an action:`,
+        {
+          parse_mode: "Markdown",
+          reply_markup: {
+            inline_keyboard: [
+              [
+                { text: "🔴 Ban User", callback_data: "admin_ban_start" },
+                { text: "🟢 Unban User", callback_data: "admin_unban_start" },
+              ],
+              [{ text: "🔙 Back", callback_data: "admin_back" }],
+            ],
+          },
+        }
+      );
+      return;
+    }
+
+    if (data === "admin_ban_start") {
+      if (!isAdmin(userId)) return;
+      setPendingBanInput(userId, "userId", { action: "ban" });
+      await bot!.sendMessage(
+        chatId,
+        `🔴 *Ban User*\n\nEnter the *User ID* of the user you want to ban:`,
+        {
+          parse_mode: "Markdown",
+          reply_markup: { inline_keyboard: [[{ text: "❌ Cancel", callback_data: "admin_cancel" }]] },
+        }
+      );
+      return;
+    }
+
+    if (data === "admin_unban_start") {
+      if (!isAdmin(userId)) return;
+      setPendingBanInput(userId, "userId", { action: "unban" });
+      await bot!.sendMessage(
+        chatId,
+        `🟢 *Unban User*\n\nEnter the *User ID* of the user you want to unban:`,
+        {
+          parse_mode: "Markdown",
+          reply_markup: { inline_keyboard: [[{ text: "❌ Cancel", callback_data: "admin_cancel" }]] },
+        }
+      );
+      return;
+    }
+
+    if (data.startsWith("admin_ban_confirm_") || data.startsWith("admin_unban_confirm_")) {
+      if (!isAdmin(userId)) return;
+      const isBanAction = data.startsWith("admin_ban_confirm_");
+      const targetId = data.replace(isBanAction ? "admin_ban_confirm_" : "admin_unban_confirm_", "");
+      clearPendingBanInput(userId);
+
+      if (isBanAction) {
+        banUser(targetId);
+        await bot!.sendMessage(
+          chatId,
+          `✅ *User Banned!*\n\n🔢 User ID: \`${targetId}\`\n\nThis user can no longer use the bot.`,
+          {
+            parse_mode: "Markdown",
+            reply_markup: {
+              inline_keyboard: [
+                [{ text: "🚫 User Control", callback_data: "admin_usercontrol" }],
+                [{ text: "🔙 Admin Menu", callback_data: "admin_back" }],
+              ],
+            },
+          }
+        );
+        bot!.sendMessage(targetId, "🚫 Your account has been banned. Contact support.").catch(() => {});
+      } else {
+        unbanUser(targetId);
+        await bot!.sendMessage(
+          chatId,
+          `✅ *User Unbanned!*\n\n🔢 User ID: \`${targetId}\`\n\nThis user can now use the bot again.`,
+          {
+            parse_mode: "Markdown",
+            reply_markup: {
+              inline_keyboard: [
+                [{ text: "🚫 User Control", callback_data: "admin_usercontrol" }],
+                [{ text: "🔙 Admin Menu", callback_data: "admin_back" }],
+              ],
+            },
+          }
+        );
+        bot!.sendMessage(targetId, "✅ Your account ban has been lifted. You can use the bot again!").catch(() => {});
+      }
+      return;
+    }
+
     if (data === "admin_back") {
       if (!isAdmin(userId)) return;
       await showAdminMenu(chatId);
@@ -1095,6 +1204,7 @@ export function initBot(token: string, baseUrl: string): void {
       clearPendingTaskInput(userId);
       clearPendingSettingInput(userId);
       clearPendingWalletInput(userId);
+      clearPendingBanInput(userId);
       delete pendingBroadcast[userId];
       delete pendingBulkWallet[userId];
       clearPendingWithdraw(userId);
@@ -1111,6 +1221,11 @@ export function initBot(token: string, baseUrl: string): void {
     const text = msg.text || "";
 
     if (text.startsWith("/")) return;
+
+    if (isUserBanned(userId) && !isAdmin(userId)) {
+      await bot!.sendMessage(chatId, "🚫 Your account has been banned. Contact support.");
+      return;
+    }
 
     const txt = t(userId);
 
@@ -1369,6 +1484,51 @@ export function initBot(token: string, baseUrl: string): void {
       }
     }
 
+    // ── Ban / Unban input ──
+    if (isAdmin(userId) && getPendingBanInput(userId)) {
+      const banState = getPendingBanInput(userId)!;
+
+      if (banState.step === "userId") {
+        const targetId = text.trim();
+        const allUsers = getAllUsers();
+        if (!allUsers[targetId]) {
+          await bot!.sendMessage(
+            chatId,
+            `❌ User \`${targetId}\` not found.\n\nPlease enter a valid User ID:`,
+            {
+              parse_mode: "Markdown",
+              reply_markup: { inline_keyboard: [[{ text: "❌ Cancel", callback_data: "admin_cancel" }]] },
+            }
+          );
+          return;
+        }
+        const targetUser = getUser(targetId);
+        const banStatus = targetUser.isBanned ? "🔴 Banned" : "🟢 Active";
+        const action = banState.action;
+        setPendingBanInput(userId, "confirm", { action, targetUserId: targetId });
+
+        await bot!.sendMessage(
+          chatId,
+          `${action === "ban" ? "🔴" : "🟢"} *Confirm ${action === "ban" ? "Ban" : "Unban"} User*\n\n🔢 User ID: \`${targetId}\`\n📊 Status: ${banStatus}\n💰 Coins: ${targetUser.coins}\n✅ Tasks: ${targetUser.completedTasks.length}\n\nAre you sure you want to ${action === "ban" ? "**ban**" : "**unban**"} this user?`,
+          {
+            parse_mode: "Markdown",
+            reply_markup: {
+              inline_keyboard: [
+                [
+                  {
+                    text: action === "ban" ? "✅ Yes, Ban User" : "✅ Yes, Unban User",
+                    callback_data: `admin_${action}_confirm_${targetId}`,
+                  },
+                  { text: "❌ Cancel", callback_data: "admin_cancel" },
+                ],
+              ],
+            },
+          }
+        );
+        return;
+      }
+    }
+
     // ── Admin setting input ──
     if (isAdmin(userId) && getPendingSettingInput(userId)) {
       const key = getPendingSettingInput(userId)!;
@@ -1454,12 +1614,12 @@ export function initBot(token: string, baseUrl: string): void {
       let sent = 0;
       for (const uid of allUserIds) {
         try {
-          await bot!.sendMessage(uid, `📢 *বার্তা:*\n\n${text}`, { parse_mode: "Markdown" });
+          await bot!.sendMessage(uid, `📢 *Broadcast:*\n\n${text}`, { parse_mode: "Markdown" });
           sent++;
         } catch (_) {}
       }
-      await bot!.sendMessage(chatId, `✅ ব্রডকাস্ট সম্পন্ন। ${sent}/${allUserIds.length} জনকে পাঠানো হয়েছে।`, {
-        reply_markup: { inline_keyboard: [[{ text: "🔙 Admin মেনু", callback_data: "admin_back" }]] },
+      await bot!.sendMessage(chatId, `✅ Broadcast complete. Sent to ${sent}/${allUserIds.length} users.`, {
+        reply_markup: { inline_keyboard: [[{ text: "🔙 Admin Menu", callback_data: "admin_back" }]] },
       });
       return;
     }
@@ -1471,7 +1631,7 @@ export function initBot(token: string, baseUrl: string): void {
         const link = urls[0];
         const task = addTask(link);
         logger.info({ taskId: task.id, link }, "Task added by admin shortcut");
-        await bot!.sendMessage(chatId, `✅ টাস্ক যোগ হয়েছে!\n🆔 \`${task.id}\``, { parse_mode: "Markdown" });
+        await bot!.sendMessage(chatId, `✅ Task added!\n🆔 \`${task.id}\``, { parse_mode: "Markdown" });
       }
     }
   });

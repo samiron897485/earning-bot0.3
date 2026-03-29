@@ -65,6 +65,7 @@ export interface UserData {
   referredBy?: string;
   referralEarnings: number;
   totalReferrals: number;
+  isBanned?: boolean;
 }
 
 const tasks: Task[] = [];
@@ -267,6 +268,43 @@ export function getPendingWalletInput(adminId: string) {
 
 export function clearPendingWalletInput(adminId: string): void {
   delete pendingWalletInput[adminId];
+}
+
+export function banUser(userId: string): void {
+  const user = getUser(userId);
+  users[userId] = { ...user, isBanned: true };
+}
+
+export function unbanUser(userId: string): void {
+  const user = getUser(userId);
+  users[userId] = { ...user, isBanned: false };
+}
+
+export function isUserBanned(userId: string): boolean {
+  return !!(users[userId]?.isBanned);
+}
+
+export type BanStep = "userId" | "confirm";
+const pendingBanInput: Record<string, {
+  step: BanStep;
+  action: "ban" | "unban";
+  targetUserId?: string;
+}> = {};
+
+export function setPendingBanInput(
+  adminId: string,
+  step: BanStep,
+  data?: { action: "ban" | "unban"; targetUserId?: string }
+): void {
+  pendingBanInput[adminId] = { step, action: data?.action ?? "ban", targetUserId: data?.targetUserId };
+}
+
+export function getPendingBanInput(adminId: string) {
+  return pendingBanInput[adminId];
+}
+
+export function clearPendingBanInput(adminId: string): void {
+  delete pendingBanInput[adminId];
 }
 
 export { tasks, users, withdrawals };
